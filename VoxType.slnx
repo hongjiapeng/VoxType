@@ -3,18 +3,31 @@
     <Platform Name="x64" />
   </Configurations>
   <Folder Name="/src/">
-    <Project Path="src/VoxType.App/VoxType.App.csproj" />
-    <Project Path="src/VoxType.Core/VoxType.Core.csproj" />
-    <Project Path="src/VoxType.Infrastructure/VoxType.Infrastructure.csproj" />
-    <Project Path="src/VoxType.R2T2.Core/VoxType.R2T2.Core.csproj" />
+    <Project Path="src/VoxType.App/VoxType.App.csproj">
+      <Platform Project="x64" />
+      <Deploy />
+    </Project>
+    <Project Path="src/VoxType.Core/VoxType.Core.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/VoxType.Infrastructure/VoxType.Infrastructure.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/VoxType.R2T2.Core/VoxType.R2T2.Core.csproj">
+      <Platform Project="x64" />
+    </Project>
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/VoxType.R2T2.TestHost/VoxType.R2T2.TestHost.csproj" />
+    <Project Path="tests/VoxType.R2T2.TestHost/VoxType.R2T2.TestHost.csproj">
+      <Platform Project="x64" />
+    </Project>
     <Project Path="tests/VoxType.Tests/VoxType.Tests.csproj">
       <Platform Project="x64" />
     </Project>
   </Folder>
   <Folder Name="/services/">
-    <Project Path="services/R2T2.Server/R2T2.Server.csproj" />
+    <Project Path="services/R2T2.Server/R2T2.Server.csproj">
+      <Platform Project="x64" />
+    </Project>
   </Folder>
 </Solution>
