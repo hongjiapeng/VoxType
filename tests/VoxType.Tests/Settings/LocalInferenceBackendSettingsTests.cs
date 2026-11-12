@@ -99,6 +99,53 @@ public sealed class LocalInferenceBackendSettingsTests
     }
 
     [TestMethod]
+    public async Task R2T2Startup_UsesSavedDeviceAndDirectoryWithoutPreparingOrSaving()
+    {
+        var session = new SettingsSession(new()
+        {
+            ProviderId = "r2t2-local",
+            R2T2InferenceBackend = "vulkan",
+            R2T2DataDirectory = @"D:\Saved Models"
+        });
+        var launches = new List<(string Backend, string Directory, bool Prepare)>();
+        int saves = 0;
+        var model = new MainPageViewModel(session, _ => { saves++; return Task.CompletedTask; })
+        {
+            R2T2InferenceBackend = "cpu",
+            R2T2DataDirectory = @"D:\Unsaved Models",
+            RunLocalR2T2Async = (backend, directory, prepare, _, _) =>
+            {
+                launches.Add((backend, directory, prepare));
+                return Task.CompletedTask;
+            }
+        };
+
+        await model.StartConfiguredR2T2Async();
+
+        Assert.HasCount(1, launches);
+        Assert.AreEqual(("vulkan", @"D:\Saved Models", false), launches[0]);
+        Assert.AreEqual(0, saves);
+        Assert.IsTrue(model.IsR2T2Running);
+    }
+
+    [TestMethod]
+    [DataRow("whisper-local")]
+    [DataRow("r2t2-server")]
+    [DataRow("openai-compatible")]
+    public async Task R2T2Startup_SkipsOtherSavedProviders(string provider)
+    {
+        int launches = 0;
+        var model = new MainPageViewModel(new(new() { ProviderId = provider }), _ => Task.CompletedTask)
+        {
+            RunLocalR2T2Async = (_, _, _, _, _) => { launches++; return Task.CompletedTask; }
+        };
+
+        await model.StartConfiguredR2T2Async();
+
+        Assert.AreEqual(0, launches);
+    }
+
+    [TestMethod]
     public async Task R2T2Preparation_CanCancelAndCannotLaunchConcurrently()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

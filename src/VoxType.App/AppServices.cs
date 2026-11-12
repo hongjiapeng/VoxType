@@ -91,6 +91,7 @@ public sealed class AppServices : IAsyncDisposable
         Overlay.ApplyTheme(Settings.Current.Theme);
         Overlay.InitializeStandby();
         if (loaded.Warning is not null) SettingsViewModel.Message = loaded.Warning;
+        _ = SettingsViewModel.StartConfiguredR2T2Async();
     }
     private void InitializeRecording()
     {

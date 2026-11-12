@@ -148,7 +148,7 @@ public partial class MainPageViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanRunR2T2))]
     private async Task PrepareLocalR2T2Async()
     {
-        await RunR2T2Async(prepare: true);
+        await RunR2T2Async(R2T2InferenceBackend, R2T2DataDirectory.Trim(), prepare: true);
     }
 
     [RelayCommand(CanExecute = nameof(CanRunR2T2))]
@@ -160,10 +160,18 @@ public partial class MainPageViewModel : ObservableObject
         SelectedProvider = Providers.Single(p => p.Id == "r2t2-local");
         if (!await SaveCurrentAsync()) { IsR2T2Busy = false; return; }
         IsR2T2Busy = false;
-        await RunR2T2Async(prepare: false);
+        await RunR2T2Async(R2T2InferenceBackend, R2T2DataDirectory.Trim(), prepare: false);
     }
 
-    private async Task RunR2T2Async(bool prepare)
+    internal Task StartConfiguredR2T2Async()
+    {
+        var current = settings.Current;
+        return current.ProviderId == "r2t2-local"
+            ? RunR2T2Async(current.R2T2InferenceBackend, current.R2T2DataDirectory, prepare: false)
+            : Task.CompletedTask;
+    }
+
+    private async Task RunR2T2Async(string backend, string directory, bool prepare)
     {
         if (IsR2T2Busy || IsR2T2Running) return;
         using var cancellation = new CancellationTokenSource();
@@ -175,7 +183,7 @@ public partial class MainPageViewModel : ObservableObject
         try
         {
             if (RunLocalR2T2Async is null) throw new InvalidOperationException();
-            await RunLocalR2T2Async(R2T2InferenceBackend, R2T2DataDirectory.Trim(), prepare, progress, cancellation.Token);
+            await RunLocalR2T2Async(backend, directory, prepare, progress, cancellation.Token);
             // A process may fail just after becoming ready, before this continuation runs.
             // Keep the latest service notification instead of overwriting it with success.
             if (statusRevision == r2t2StatusRevision)
@@ -184,7 +192,7 @@ public partial class MainPageViewModel : ObservableObject
                 R2T2Status = prepare ? "本机资源已准备完成，可以启用本地引擎。" : "本机引擎已就绪，可以在外部输入框按住快捷键说话。";
             }
         }
-        catch (OperationCanceledException) { R2T2Status = "已取消，已下载并校验完成的资源会保留。"; }
+        catch (OperationCanceledException) { R2T2Status = prepare ? "已取消准备，已下载并校验完成的资源会保留。" : "已取消本机引擎启动。"; }
         catch (Exception ex) when (ex is ArgumentException or IOException or InvalidOperationException) { R2T2Status = ex.Message; }
         catch (HttpRequestException) { R2T2Status = "资源下载失败，请检查网络连接后重试。已校验完成的资源会保留。"; }
         catch { R2T2Status = "本机引擎操作失败，请检查数据目录和可用空间后重试。"; }

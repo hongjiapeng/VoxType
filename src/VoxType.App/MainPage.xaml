@@ -79,7 +79,7 @@
                                 </StackPanel>
                                 <ProgressBar IsIndeterminate="True" Visibility="{x:Bind local:MainPage.Visible(ViewModel.IsR2T2Busy), Mode=OneWay}" AutomationProperties.Name="本机资源准备与引擎启动进度" AutomationProperties.AutomationId="R2T2Progress" />
                                 <TextBlock Text="{x:Bind ViewModel.R2T2Status, Mode=OneWay}" TextWrapping="Wrap" AutomationProperties.AutomationId="R2T2Status" AutomationProperties.LiveSetting="Polite" />
-                                <TextBlock Text="资源只在点击准备时下载。引擎在后台运行，显示就绪后即可录音；退出 VoxType 时自动停止。切换设备前请先停止引擎。连接其他设备时请选择“R2T2 服务器”。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                <TextBlock Text="保存 R2T2 本机为识别服务后，VoxType 启动时会在后台加载已准备的资源。资源只在点击准备时下载。引擎就绪后即可录音，退出 VoxType 时自动停止。切换设备前请先停止引擎。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasModelPath), Mode=OneWay}">

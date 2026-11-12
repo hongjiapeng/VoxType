@@ -18,6 +18,7 @@ public sealed class R2T2LocalRuntime : IR2T2LocalRuntime, IAsyncDisposable
     private readonly SemaphoreSlim gate = new(1);
     private readonly CancellationTokenSource lifetime = new();
     private Session? session;
+    private volatile bool starting;
     private bool disposed;
     public event Action<string, bool>? StatusChanged;
 
@@ -36,14 +37,18 @@ public sealed class R2T2LocalRuntime : IR2T2LocalRuntime, IAsyncDisposable
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, lifetime.Token);
         token = linked.Token;
-        await gate.WaitAsync(token).ConfigureAwait(false);
+        // Resolve paths and open model files off the UI thread, even when the gate is free.
+        await gate.WaitAsync(token).ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (backend is not ("cpu" or "vulkan")) throw new ArgumentException("R2T2 推理设备无效。");
             if (session is not null) throw new InvalidOperationException("请先停止正在运行的本机引擎，再准备资源或切换设备。");
+            token.ThrowIfCancellationRequested();
+            starting = !prepare;
             string root = R2T2LocalLauncher.ResolveDataDirectory(directory, appDirectory);
             string device = backend == "cpu" ? "Cpu" : "Vulkan";
+            string runtimeRoot = Path.Combine(root, "runtime", device);
             if (prepare)
             {
                 foreach (var model in manifest.Models)
@@ -51,7 +56,6 @@ public sealed class R2T2LocalRuntime : IR2T2LocalRuntime, IAsyncDisposable
                         new($"https://huggingface.co/{manifest.ModelRepository}/resolve/{manifest.ModelRevision}/{model.Name}"),
                         Path.Combine(root, "models", model.Name), model, true, progress, token).ConfigureAwait(false);
                 var runtime = manifest.Runtimes[device];
-                string runtimeRoot = Path.Combine(root, "runtime", device);
                 string archive = Path.Combine(runtimeRoot, runtime.Name);
                 await R2T2Assets.DownloadAsync(downloads,
                     new($"https://github.com/ggml-org/llama.cpp/releases/download/{manifest.RuntimeVersion}/{runtime.Name}"),
@@ -60,12 +64,13 @@ public sealed class R2T2LocalRuntime : IR2T2LocalRuntime, IAsyncDisposable
                 await R2T2Assets.ExpandRuntimeAsync(archive, runtimeRoot, token).ConfigureAwait(false);
                 return;
             }
+            string llamaPath = Path.Combine(runtimeRoot, "llama-server.exe");
+            if (!File.Exists(llamaPath)) throw new IOException("推理运行时未准备好，请先点击“准备本机资源”。");
             progress?.Report("正在校验本机资源…");
             foreach (var model in manifest.Models)
                 if (!await R2T2Assets.VerifyAsync(Path.Combine(root, "models", model.Name), model, true, token).ConfigureAwait(false))
                     throw new IOException("模型未准备好或校验失败，请先点击“准备本机资源”。");
-            string llamaPath = Path.Combine(root, "runtime", device, "llama-server.exe");
-            if (!File.Exists(llamaPath)) throw new IOException("推理运行时未准备好，请先点击“准备本机资源”。");
+            token.ThrowIfCancellationRequested();
             AssertPortAvailable(port);
             var arguments = new List<string> { "-m", Path.Combine(root, "models", manifest.Models[0].Name), "--mmproj", Path.Combine(root, "models", manifest.Models[1].Name),
                 "--host", "127.0.0.1", "--port", port.ToString(), "--alias", "r2t2-q4", "-c", "8192", "-np", "1", "-t", Math.Min(8, Environment.ProcessorCount).ToString(),
@@ -102,7 +107,7 @@ public sealed class R2T2LocalRuntime : IR2T2LocalRuntime, IAsyncDisposable
             catch { await owned.DisposeAsync().ConfigureAwait(false); throw; }
         }
         catch (Win32Exception ex) { throw new IOException("本机引擎无法启动，请重新准备资源；使用 vulkan 时请检查显卡驱动或改用 cpu。", ex); }
-        finally { gate.Release(); }
+        finally { starting = false; gate.Release(); }
     }
 
     private async Task MonitorAsync(Session owned, string backend)
@@ -148,7 +153,9 @@ public sealed class R2T2LocalRuntime : IR2T2LocalRuntime, IAsyncDisposable
     {
         var current = Volatile.Read(ref session);
         if (current is null || current.Token.IsCancellationRequested || current.Llama!.HasExited)
-            throw new InvalidOperationException("请先在设置中准备资源并启动本机 R2T2 引擎。");
+            throw new InvalidOperationException(starting
+                ? "本机 R2T2 引擎正在启动，请稍候再试。"
+                : "本机 R2T2 引擎尚未就绪，请在设置中查看状态或手动启动。");
         if (current.Backend != backend || !current.Directory.Equals(R2T2LocalLauncher.ResolveDataDirectory(directory, appDirectory), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("本机 R2T2 的设备或目录已变化，请停止引擎后重新启动。");
         return current;
