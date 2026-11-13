@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using VoxType.Core.Hotkeys;
@@ -9,7 +10,7 @@ namespace VoxType.Infrastructure.Hotkeys;
 public sealed class GlobalHotkeyService : IGlobalHotkeyService
 {
     private readonly HookProcedure callback;
-    private readonly Channel<HotkeyAction> actions = Channel.CreateUnbounded<HotkeyAction>(new() { SingleReader = true, SingleWriter = true });
+    private readonly Channel<(HotkeyAction Action, long Timestamp)> actions = Channel.CreateUnbounded<(HotkeyAction, long)>(new() { SingleReader = true, SingleWriter = true });
     private readonly ManualResetEventSlim ready = new();
     private Thread? thread;
     private HotkeyMatcher? matcher;
@@ -18,6 +19,7 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
     private Exception? startupError;
     private bool disposed, canCancel;
     public event EventHandler<HotkeyAction>? Action;
+    public event Action<HotkeyAction, long>? ActionObserved;
     public event EventHandler<string>? Unavailable;
     public bool CanCancel { get => Volatile.Read(ref canCancel); set => Volatile.Write(ref canCancel, value); }
     public GlobalHotkeyService() => callback = KeyboardCallback;
@@ -36,9 +38,11 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
     }
     private async Task DeliverActionsAsync()
     {
-        await foreach (var action in actions.Reader.ReadAllAsync())
+        await foreach (var (action, timestamp) in actions.Reader.ReadAllAsync())
         {
             if (Volatile.Read(ref disposed)) continue;
+            try { ActionObserved?.Invoke(action, timestamp); }
+            catch { /* diagnostic subscribers cannot interrupt action delivery */ }
             try { Action?.Invoke(this, action); }
             catch { /* consumer faults cannot unwind into the keyboard hook */ }
         }
@@ -125,7 +129,10 @@ public sealed class GlobalHotkeyService : IGlobalHotkeyService
         catch { Queue(HotkeyAction.Interrupted); }
         return CallNextHookEx(hook, code, wParam, lParam);
     }
-    private void Queue(HotkeyAction? action) { if (action is not null) actions.Writer.TryWrite(action.Value); }
+    private void Queue(HotkeyAction? action)
+    {
+        if (action is not null) actions.Writer.TryWrite((action.Value, Stopwatch.GetTimestamp()));
+    }
     public void Dispose()
     {
         if (disposed) return;

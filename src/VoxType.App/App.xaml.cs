@@ -45,6 +45,7 @@ public partial class App : Application
             settingsPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(settingsPath)!, "development-profiles", profileId.ToString("N"), "settings.json");
             modelPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(modelPath)!, "development-profiles", profileId.ToString("N"), "ggml-base.bin");
         }
+        var timingLog = new DictationTimingLog(settingsPath);
 #endif
         var store = new VoxType.Infrastructure.Settings.JsonSettingsStore(
             new VoxType.Infrastructure.Settings.AtomicSettingsFile(settingsPath),
@@ -57,7 +58,11 @@ public partial class App : Application
         var overlayStore = new VoxType.Infrastructure.Settings.OverlayPreferencesStore(
             new VoxType.Infrastructure.Settings.AtomicSettingsFile(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(settingsPath)!, "overlay.json")));
         var overlayPreferences = await overlayStore.LoadAsync();
-        services = new(loaded, store, modelPath, overlayStore, overlayPreferences);
+        services = new(loaded, store, modelPath, overlayStore, overlayPreferences
+#if DEBUG
+            , timingLog
+#endif
+        );
 #if DEBUG
         services.Overlay.ViewModel.StopRequested += (_, _) => { if (checkingLayout) services.Overlay.ViewModel.Title = "结束按钮检查通过"; };
 #endif

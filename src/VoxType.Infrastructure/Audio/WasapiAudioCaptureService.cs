@@ -18,6 +18,7 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService, IAudioPrev
     private bool started;
     public event EventHandler<float>? AudioLevelChanged;
     public event EventHandler<Exception>? Faulted;
+    public event EventHandler? FirstPacketReceived;
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -71,16 +72,23 @@ public sealed class WasapiAudioCaptureService : IAudioCaptureService, IAudioPrev
         try
         {
             float level = 0;
+            bool firstPacket;
             lock (bufferLock)
             {
                 if (buffer is null || format is null) return;
                 int count = (int)Math.Min(data.Length, byteLimit - buffer.Length);
                 count -= count % format.BlockAlign;
                 if (count == 0) return;
+                firstPacket = buffer.Length == 0;
                 var packet = data[..count].ToArray();
                 if ((flags & AudioClientBufferFlags.Silent) != 0) Array.Clear(packet);
                 buffer.Write(packet);
                 level = WavConverter.Rms(WavConverter.DecodeMono(packet, count, format));
+            }
+            if (firstPacket)
+            {
+                try { FirstPacketReceived?.Invoke(this, EventArgs.Empty); }
+                catch { /* diagnostic subscribers cannot interrupt recording */ }
             }
             AudioLevelChanged?.Invoke(this, level);
         }

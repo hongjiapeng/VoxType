@@ -12,7 +12,7 @@ using VoxType_App.ViewModels;
 
 namespace VoxType_App;
 
-public sealed class AppServices : IAsyncDisposable
+internal sealed class AppServices : IAsyncDisposable
 {
     private IFocusContextService? focus;
     private IAudioCaptureService? audio;
@@ -27,6 +27,12 @@ public sealed class AppServices : IAsyncDisposable
     private bool disposed;
     private Task overlaySave = Task.CompletedTask;
     private long lastLevelFrame, displayedSession, displayedRevision;
+#if DEBUG
+    private readonly DictationTimingLog? timingLog;
+    private SessionState? lastLoggedState;
+    private long lastLoggedSession;
+    private bool loggedPreview;
+#endif
     public SettingsSession Settings { get; }
     public MainPageViewModel SettingsViewModel { get; }
     public MainWindow SettingsWindow { get; }
@@ -34,8 +40,16 @@ public sealed class AppServices : IAsyncDisposable
     public TrayService Tray { get; }
     public DictationCoordinator? Coordinator { get; private set; }
     public AppServices(SettingsLoadResult loaded, ISettingsStore store, string? managedModelPath = null,
-        VoxType.Infrastructure.Settings.OverlayPreferencesStore? overlayStore = null, OverlayPreferences? overlayPreferences = null)
+        VoxType.Infrastructure.Settings.OverlayPreferencesStore? overlayStore = null, OverlayPreferences? overlayPreferences = null
+#if DEBUG
+        , DictationTimingLog? timingLog = null
+#endif
+    )
     {
+#if DEBUG
+        this.timingLog = timingLog;
+        timingLog?.Record($"settings.loaded provider={loaded.Settings.ProviderId}");
+#endif
         managedModelPath ??= WhisperModelPath.Default;
         r2t2 = new(AppContext.BaseDirectory, r2t2Downloads);
         Settings = new(loaded.Settings);
@@ -45,7 +59,13 @@ public sealed class AppServices : IAsyncDisposable
         SettingsViewModel = new(Settings, async updated => { await store.SaveAsync(updated); Settings.Publish(updated); })
         { DefaultModelPath = managedModelPath, DefaultR2T2DataDirectory = R2T2LocalLauncher.GetDefaultDataDirectory(AppContext.BaseDirectory), Models = models,
             RunLocalR2T2Async = r2t2.RunAsync, StopR2T2ServiceAsync = r2t2.StopAsync };
-        r2t2.StatusChanged += (message, running) => Dispatch(() => SettingsViewModel.ReportR2T2Status(message, running));
+        r2t2.StatusChanged += (message, running) =>
+        {
+#if DEBUG
+            timingLog?.Record(running ? "r2t2.ready" : "r2t2.stopped");
+#endif
+            Dispatch(() => SettingsViewModel.ReportR2T2Status(message, running));
+        };
         SettingsWindow = new(SettingsViewModel);
         Overlay = new(overlayPreferences);
         SettingsViewModel.OverlayPinned = overlayPreferences?.Pinned == true;
@@ -91,6 +111,9 @@ public sealed class AppServices : IAsyncDisposable
         Overlay.ApplyTheme(Settings.Current.Theme);
         Overlay.InitializeStandby();
         if (loaded.Warning is not null) SettingsViewModel.Message = loaded.Warning;
+#if DEBUG
+        if (Settings.Current.ProviderId == "r2t2-local") timingLog?.Record("r2t2.start_requested");
+#endif
         _ = SettingsViewModel.StartConfiguredR2T2Async();
     }
     private void InitializeRecording()
@@ -98,7 +121,11 @@ public sealed class AppServices : IAsyncDisposable
         try
         {
             focus = new FocusContextService();
-            audio = new WasapiAudioCaptureService();
+            var capture = new WasapiAudioCaptureService();
+            audio = capture;
+#if DEBUG
+            capture.FirstPacketReceived += (_, _) => timingLog?.Record("microphone.first_packet");
+#endif
             clipboardHost = new NativeClipboardHost();
             injection = new TextInjectionService(new NativeInputTargetPlatform(), new ClipboardService(clipboardHost));
             var providers = new TranscriptionProviderRegistry(new Dictionary<string, Func<AppSettings, VoxType.Core.Transcription.IProviderLease>>
@@ -113,16 +140,25 @@ public sealed class AppServices : IAsyncDisposable
                 }
             });
             Coordinator = new(Settings, audio, focus, providers, injection);
-            Coordinator.Updated += (_, update) => Dispatch(() =>
+            Coordinator.Updated += (_, update) =>
             {
-                if (update.SessionId < displayedSession || update.SessionId == displayedSession && update.Revision < displayedRevision) return;
-                displayedSession = update.SessionId; displayedRevision = update.Revision;
-                Overlay.Update(update);
-                Overlay.ViewModel.CanStart = !Coordinator.IsBusy;
-                Tray.RecordingAvailable = !Coordinator.IsBusy;
-                if (update.State is SessionState.Failed or SessionState.Completed) SettingsViewModel.Message = update.Message;
-                if (update.State == SessionState.Cancelling) SettingsViewModel.Message = "已取消，正在清理当前任务；完成后可再次录音。";
-            });
+#if DEBUG
+                if (update.PartialText is null) timingLog?.Record($"dictation.{update.State} session={update.SessionId}");
+#endif
+                Dispatch(() =>
+                {
+                    if (update.SessionId < displayedSession || update.SessionId == displayedSession && update.Revision < displayedRevision) return;
+                    displayedSession = update.SessionId; displayedRevision = update.Revision;
+                    Overlay.Update(update);
+#if DEBUG
+                    LogOverlayUpdate(update);
+#endif
+                    Overlay.ViewModel.CanStart = !Coordinator.IsBusy;
+                    Tray.RecordingAvailable = !Coordinator.IsBusy;
+                    if (update.State is SessionState.Failed or SessionState.Completed) SettingsViewModel.Message = update.Message;
+                    if (update.State == SessionState.Cancelling) SettingsViewModel.Message = "已取消，正在清理当前任务；完成后可再次录音。";
+                });
+            };
             Coordinator.AudioLevelChanged += (_, update) =>
             {
                 long now = Environment.TickCount64, previous = Interlocked.Read(ref lastLevelFrame);
@@ -141,9 +177,15 @@ public sealed class AppServices : IAsyncDisposable
                     SettingsViewModel.Message = "已取消，可再次按住快捷键录音。";
             });
             hotkeys = new GlobalHotkeyService();
+#if DEBUG
+            hotkeys.ActionObserved += (action, timestamp) => timingLog?.Record($"hotkey.{action}", timestamp);
+#endif
             hotkeys.Unavailable += (_, message) => Dispatch(() => SettingsViewModel.Message = message);
             hotkeys.Action += (_, action) => Dispatch(() =>
             {
+#if DEBUG
+                timingLog?.Record($"hotkey.dispatched action={action}");
+#endif
                 switch (action)
                 {
                     case HotkeyAction.Pressed: Start(false); break;
@@ -152,6 +194,9 @@ public sealed class AppServices : IAsyncDisposable
                 }
             });
             hotkeys.Start(Settings.Current.Hotkey);
+#if DEBUG
+            timingLog?.Record("hotkey.ready");
+#endif
             Tray.RecordingAvailable = true;
             SettingsViewModel.Message = "语音输入已就绪。请配置本地模型或在线服务器，然后在外部输入框按住快捷键说话。";
         }
@@ -174,6 +219,22 @@ public sealed class AppServices : IAsyncDisposable
         }
     }
 #if DEBUG
+    private void LogOverlayUpdate(SessionUpdate update)
+    {
+        if (lastLoggedSession != update.SessionId) loggedPreview = false;
+        if (lastLoggedSession != update.SessionId || lastLoggedState != update.State)
+        {
+            timingLog?.Record($"overlay.{update.State} session={update.SessionId}");
+            lastLoggedSession = update.SessionId;
+            lastLoggedState = update.State;
+        }
+        if (!loggedPreview && update.State == SessionState.Listening && update.PartialText is { Length: > 0 })
+        {
+            loggedPreview = true;
+            timingLog?.Record($"overlay.first_preview session={update.SessionId}");
+        }
+    }
+
     internal void StartRecordingForCheck() => Start(true);
 #endif
     private void Dispatch(Action action) => App.DispatcherQueue.TryEnqueue(() => { if (!disposed) action(); });
@@ -210,6 +271,9 @@ public sealed class AppServices : IAsyncDisposable
             Tray.Dispose();
             Overlay.Dispose();
             SettingsWindow.ExitWindow();
+#if DEBUG
+            if (timingLog is not null) await timingLog.DisposeAsync();
+#endif
         }
     }
 }
