@@ -14,14 +14,19 @@ public partial class MainPageViewModel : ObservableObject
     public IReadOnlyList<string> Languages { get; } = ["auto", "zh", "en", "ja", "ko", "de", "fr", "es"];
     public IReadOnlyList<string> Themes { get; } = ["system", "light", "dark"];
     public IReadOnlyList<string> LocalInferenceBackends { get; } = ["cpu", "vulkan"];
-    [ObservableProperty] public partial ProviderDefinition SelectedProvider { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AddressHeader), nameof(ShowChatAudioTemplate), nameof(CanSelectLanguage))]
+    public partial ProviderDefinition SelectedProvider { get; set; }
     [ObservableProperty] public partial string LocalModelPath { get; set; }
     [ObservableProperty] public partial string LocalInferenceBackend { get; set; }
     [ObservableProperty] public partial string R2T2InferenceBackend { get; set; }
     [ObservableProperty] public partial string R2T2DataDirectory { get; set; }
     [ObservableProperty] public partial bool R2T2StreamOutput { get; set; }
-    [ObservableProperty] public partial string BaseUrl { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowChatAudioTemplate), nameof(CanSelectLanguage))]
+    public partial string BaseUrl { get; set; }
     [ObservableProperty] public partial string Model { get; set; }
+    [ObservableProperty] public partial string OpenAiAudioTemplate { get; set; }
     [ObservableProperty] public partial string ApiKey { get; set; }
     [ObservableProperty] public partial string Language { get; set; }
     [ObservableProperty] public partial string Theme { get; set; }
@@ -45,6 +50,10 @@ public partial class MainPageViewModel : ObservableObject
     public bool HasBaseUrl => SelectedProvider.Fields.Contains(ProviderField.BaseUrl);
     public bool HasApiKey => SelectedProvider.Fields.Contains(ProviderField.ApiKey);
     public bool HasModel => SelectedProvider.Fields.Contains(ProviderField.Model);
+    public string AddressHeader => SelectedProvider.Id == "openai-compatible" ? "Base URL 或完整接口地址" : "Base URL";
+    public bool ShowChatAudioTemplate => SelectedProvider.Id == "openai-compatible" &&
+        Uri.TryCreate(BaseUrl?.Trim(), UriKind.Absolute, out var address) && OpenAiEndpoint.IsChatCompletions(address);
+    public bool CanSelectLanguage => !ShowChatAudioTemplate;
     public bool HasR2T2 => SelectedProvider.Id is "r2t2-server" or "r2t2-local";
     public bool HasLocalR2T2 => SelectedProvider.Id == "r2t2-local";
     public string ProviderDescription => SelectedProvider.Description;
@@ -92,6 +101,7 @@ public partial class MainPageViewModel : ObservableObject
         R2T2StreamOutput = current.R2T2StreamOutput;
         BaseUrl = current.BaseUrl;
         Model = current.Model;
+        OpenAiAudioTemplate = current.OpenAiAudioTemplate;
         ApiKey = current.ApiKey;
         Language = current.Language;
         Theme = current.Theme;
@@ -127,11 +137,10 @@ public partial class MainPageViewModel : ObservableObject
             var modifiers = (Alt ? KeyModifiers.Alt : 0) | (Control ? KeyModifiers.Control : 0) | (Shift ? KeyModifiers.Shift : 0) | (Windows ? KeyModifiers.Windows : 0);
             var hotkey = new HotkeyBinding(modifiers, ParseKey(Key));
             hotkey.Validate();
-            if (HasBaseUrl) _ = ServerAddressPolicy.Validate(BaseUrl, SelectedProvider.Id);
-            if (HasModel && string.IsNullOrWhiteSpace(Model)) throw new ArgumentException("请输入模型名称。");
             var updated = settings.Current with { ProviderId = SelectedProvider.Id, LocalModelPath = LocalModelPath.Trim(), LocalInferenceBackend = LocalInferenceBackend,
                 R2T2InferenceBackend = R2T2InferenceBackend, R2T2DataDirectory = R2T2DataDirectory.Trim(), R2T2StreamOutput = R2T2StreamOutput,
-                BaseUrl = BaseUrl.Trim(), Model = Model.Trim(), ApiKey = ApiKey.Trim(), Language = Language, Theme = Theme, Hotkey = hotkey };
+                BaseUrl = BaseUrl.Trim(), Model = Model.Trim(), ApiKey = ApiKey.Trim(), OpenAiAudioTemplate = OpenAiAudioTemplate,
+                Language = Language, Theme = Theme, Hotkey = hotkey };
             SettingsValidator.Validate(updated);
             bool backendChanged = settings.Current.LocalInferenceBackend != updated.LocalInferenceBackend;
             await save(updated);

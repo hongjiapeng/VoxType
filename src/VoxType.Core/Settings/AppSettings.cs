@@ -14,8 +14,9 @@ public sealed record AppSettings
     public string R2T2InferenceBackend { get; init; } = "cpu";
     public string R2T2DataDirectory { get; init; } = "";
     public bool R2T2StreamOutput { get; init; } = true;
-    public string BaseUrl { get; init; } = "https://api.openai.com/v1";
-    public string Model { get; init; } = "whisper-1";
+    public string BaseUrl { get; init; } = "";
+    public string Model { get; init; } = "";
+    public string OpenAiAudioTemplate { get; init; } = "";
     // This runtime model is not serialized to disk. The store uses an encrypted DTO.
     public string ApiKey { get; init; } = "";
 }

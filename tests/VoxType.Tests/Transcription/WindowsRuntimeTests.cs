@@ -24,7 +24,9 @@ public sealed class WindowsRuntimeTests
     }
 
     [TestMethod]
-    public async Task ProductionHttpClient_RejectsRealLoopbackRedirectWithoutFollowing()
+    [DataRow("/v1", "/v1/audio/transcriptions")]
+    [DataRow("/compatible-mode/v1/chat/completions", "/compatible-mode/v1/chat/completions")]
+    public async Task ProductionHttpClient_RejectsRealLoopbackRedirectWithoutFollowing(string configuredPath, string requestPath)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -48,9 +50,12 @@ public sealed class WindowsRuntimeTests
             return requestHeader.Split("\r\n")[0];
         }, deadline.Token);
         using var client = OpenAiCompatibleProvider.CreateClient();
-        var provider = new OpenAiCompatibleProvider(client, new AppSettings { BaseUrl = $"http://127.0.0.1:{port}/v1" });
+        var provider = new OpenAiCompatibleProvider(client, new AppSettings
+        {
+            ProviderId = "openai-compatible", BaseUrl = $"http://127.0.0.1:{port}{configuredPath}", Model = "test-model"
+        });
         var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => provider.TranscribeAsync(new AudioData([1, 2, 3], TimeSpan.FromSeconds(1), .1f), new("auto"), deadline.Token));
         Assert.AreEqual("redirect", error.Code);
-        Assert.AreEqual("POST /v1/audio/transcriptions HTTP/1.1", await server.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.AreEqual($"POST {requestPath} HTTP/1.1", await server.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 }

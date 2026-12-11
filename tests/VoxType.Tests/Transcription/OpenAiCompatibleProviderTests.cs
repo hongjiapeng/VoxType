@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Time.Testing;
 using VoxType.Core.Audio;
 using VoxType.Core.Settings;
@@ -12,16 +13,27 @@ namespace VoxType.Tests.Transcription;
 public sealed class OpenAiCompatibleProviderTests
 {
     private static readonly AudioData Audio = new([82, 73, 70, 70, 0, 255], TimeSpan.FromSeconds(1), .1f);
+    private const string ChatUrl = "https://speech.example.test/compatible-mode/v1/chat/completions";
+    private static readonly AppSettings MultipartSettings = new()
+    {
+        ProviderId = "openai-compatible", BaseUrl = "https://speech.example.test/v1", Model = "model-name"
+    };
+    private static readonly AppSettings ChatSettings = MultipartSettings with { BaseUrl = ChatUrl };
+
     [TestMethod]
     [DataRow("https://example.org/v1", "https://example.org/v1/audio/transcriptions")]
     [DataRow("https://example.org/custom/v1/", "https://example.org/custom/v1/audio/transcriptions")]
     [DataRow("http://localhost:8000/v1", "http://localhost:8000/v1/audio/transcriptions")]
     [DataRow("http://127.0.0.1:9000/", "http://127.0.0.1:9000/audio/transcriptions")]
     [DataRow("http://[::1]:9000/v1", "http://[::1]:9000/v1/audio/transcriptions")]
-    public void Endpoint_PreservesBasePath(string configured, string expected) => Assert.AreEqual(expected, OpenAiCompatibleProvider.Endpoint(configured).AbsoluteUri);
+    [DataRow("https://example.org/v1/audio/transcriptions", "https://example.org/v1/audio/transcriptions")]
+    [DataRow(ChatUrl + "/", ChatUrl)]
+    [DataRow("http://localhost:8000/v1/chat/completions", "http://localhost:8000/v1/chat/completions")]
+    public void Endpoint_AcceptsBaseAndCompleteUrls(string configured, string expected) => Assert.AreEqual(expected, OpenAiCompatibleProvider.Endpoint(configured).AbsoluteUri);
 
     [TestMethod]
     [DataRow("http://remote.example/v1")]
+    [DataRow("http://192.168.1.100/v1/chat/completions")]
     [DataRow("ftp://localhost/v1")]
     [DataRow("https://user:password@example.org/v1")]
     [DataRow("https://example.org/v1?key=secret")]
@@ -57,12 +69,71 @@ public sealed class OpenAiCompatibleProviderTests
             return Json("{\"text\":\"  你好，这是语音输入。\\n第二行  \"}");
         });
         using var client = new HttpClient(handler);
-        var provider = new OpenAiCompatibleProvider(client, new() { BaseUrl = "http://localhost:8000/custom/v1/", Model = "model-name", ApiKey = key });
+        var provider = new OpenAiCompatibleProvider(client, MultipartSettings with { BaseUrl = "http://localhost:8000/custom/v1/", ApiKey = key });
         var result = await provider.TranscribeAsync(Audio, new(language), default);
         Assert.AreEqual("你好，这是语音输入。\n第二行", result.Text);
         Assert.AreEqual("openai-compatible", result.ProviderId);
         Assert.AreEqual(language == "auto" ? null : language, result.Language);
         Assert.AreEqual(1, handler.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("", "input_audio", "data")]
+    [DataRow("""{"type":"audio_url","audio_url":{"url":"{{audio}}"}}""", "audio_url", "url")]
+    public async Task ChatCompletions_SendsWavDataUriAndReturnsTranscript(string template, string audioType, string valueName)
+    {
+        var handler = new Handler(async (request, token) =>
+        {
+            Assert.AreEqual(HttpMethod.Post, request.Method);
+            Assert.AreEqual(ChatUrl, request.RequestUri!.AbsoluteUri);
+            Assert.AreEqual("Bearer test-key", request.Headers.Authorization?.ToString());
+            Assert.AreEqual("application/json", request.Content!.Headers.ContentType!.MediaType);
+            using var payload = JsonDocument.Parse(await request.Content.ReadAsByteArrayAsync(token));
+            JsonElement root = payload.RootElement;
+            Assert.AreEqual(ChatSettings.Model, root.GetProperty("model").GetString());
+            Assert.IsFalse(root.GetProperty("stream").GetBoolean());
+            Assert.IsFalse(root.TryGetProperty("language", out _));
+            JsonElement message = root.GetProperty("messages")[0];
+            Assert.AreEqual("user", message.GetProperty("role").GetString());
+            JsonElement audio = message.GetProperty("content")[0];
+            Assert.AreEqual(audioType, audio.GetProperty("type").GetString());
+            Assert.AreEqual("data:audio/wav;base64," + Convert.ToBase64String(Audio.WavBytes), audio.GetProperty(audioType).GetProperty(valueName).GetString());
+            return Json("""{"choices":[{"message":{"content":" 转写内容。 "},"finish_reason":"stop"}]}""");
+        });
+        using var client = new HttpClient(handler);
+        var provider = new OpenAiCompatibleProvider(client, ChatSettings with { OpenAiAudioTemplate = template, ApiKey = "test-key" });
+        var result = await provider.TranscribeAsync(Audio, new("zh"), default);
+        Assert.AreEqual(new TranscriptionResult("转写内容。", "openai-compatible"), result);
+        Assert.AreEqual(1, handler.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("{}")]
+    [DataRow("""{"first":"{{audio}}","second":"{{audio}}"}""")]
+    [DataRow("""["{{audio}}"]""")]
+    public async Task ChatCompletions_RequiresExactlyOneAudioValueInAnObject(string template)
+    {
+        var handler = new Handler((_, _) => Task.FromResult(Json("{}")));
+        using var client = new HttpClient(handler);
+        var settings = ChatSettings with { OpenAiAudioTemplate = template };
+        Assert.ThrowsExactly<ArgumentException>(() => SettingsValidator.Validate(settings));
+        var provider = new OpenAiCompatibleProvider(client, settings);
+        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => provider.TranscribeAsync(Audio, new("auto"), default));
+        Assert.AreEqual("configuration", error.Code);
+        Assert.AreEqual(0, handler.Calls);
+    }
+
+    [TestMethod]
+    [DataRow("""{"choices":[]}""", "format")]
+    [DataRow("""{"choices":[{"message":{"content":null}}]}""", "format")]
+    [DataRow("""{"choices":[{"message":{"content":"  "}}]}""", "empty")]
+    [DataRow("""{"choices":[{"message":{"content":"partial transcript"},"finish_reason":"length"}]}""", "truncated")]
+    public async Task ChatCompletions_RejectsInvalidOrIncompleteResults(string body, string code)
+    {
+        using var client = new HttpClient(new Handler((_, _) => Task.FromResult(Json(body))));
+        var provider = new OpenAiCompatibleProvider(client, ChatSettings);
+        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => provider.TranscribeAsync(Audio, new("auto"), default));
+        Assert.AreEqual(code, error.Code);
     }
 
     [TestMethod]
@@ -76,7 +147,7 @@ public sealed class OpenAiCompatibleProviderTests
     {
         var handler = new Handler((_, _) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent("echo test-key secret-audio") }));
         using var client = new HttpClient(handler);
-        var provider = new OpenAiCompatibleProvider(client, new() { ApiKey = "test-key" });
+        var provider = new OpenAiCompatibleProvider(client, MultipartSettings with { ApiKey = "test-key" });
         var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => provider.TranscribeAsync(Audio, new("auto"), default));
         Assert.AreEqual(code, error.Code);
         Assert.DoesNotContain("test-key", error.ToString());
@@ -93,7 +164,7 @@ public sealed class OpenAiCompatibleProviderTests
     public async Task InvalidResponse_IsRejected(string body, string code)
     {
         using var client = new HttpClient(new Handler((_, _) => Task.FromResult(Json(body))));
-        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => new OpenAiCompatibleProvider(client, new()).TranscribeAsync(Audio, new("auto"), default));
+        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => new OpenAiCompatibleProvider(client, MultipartSettings).TranscribeAsync(Audio, new("auto"), default));
         Assert.AreEqual(code, error.Code);
         Assert.DoesNotContain("test-key", error.ToString());
     }
@@ -106,7 +177,7 @@ public sealed class OpenAiCompatibleProviderTests
         var bytes = new byte[OpenAiCompatibleProvider.MaximumResponseBytes + 1];
         HttpContent content = declared ? new ByteArrayContent(bytes) : new StreamBody(new MemoryStream(bytes));
         using var client = new HttpClient(new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content })));
-        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => new OpenAiCompatibleProvider(client, new()).TranscribeAsync(Audio, new("auto"), default));
+        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => new OpenAiCompatibleProvider(client, MultipartSettings).TranscribeAsync(Audio, new("auto"), default));
         Assert.AreEqual("response-size", error.Code);
     }
 
@@ -115,7 +186,7 @@ public sealed class OpenAiCompatibleProviderTests
     {
         var handler = new Handler((_, _) => throw new HttpRequestException("TLS problem at test-key secret-url"));
         using var client = new HttpClient(handler);
-        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => new OpenAiCompatibleProvider(client, new()).TranscribeAsync(Audio, new("auto"), default));
+        var error = await Assert.ThrowsExactlyAsync<TranscriptionException>(() => new OpenAiCompatibleProvider(client, MultipartSettings).TranscribeAsync(Audio, new("auto"), default));
         Assert.AreEqual("network", error.Code);
         Assert.IsNull(error.InnerException);
         Assert.DoesNotContain("test-key", error.ToString());
@@ -128,7 +199,7 @@ public sealed class OpenAiCompatibleProviderTests
         var clock = new FakeTimeProvider();
         using var stream = new WaitingStream();
         using var client = new HttpClient(new Handler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamBody(stream) })));
-        var task = new OpenAiCompatibleProvider(client, new(), clock).TranscribeAsync(Audio, new("auto"), default);
+        var task = new OpenAiCompatibleProvider(client, MultipartSettings, clock).TranscribeAsync(Audio, new("auto"), default);
         await stream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         clock.Advance(TimeSpan.FromSeconds(119));
         Assert.IsFalse(task.IsCompleted);
@@ -144,7 +215,7 @@ public sealed class OpenAiCompatibleProviderTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler = new Handler(async (_, token) => { entered.SetResult(); await Task.Delay(Timeout.InfiniteTimeSpan, token); return Json("{}"); });
         using var client = new HttpClient(handler);
-        var task = new OpenAiCompatibleProvider(client, new()).TranscribeAsync(Audio, new("auto"), cancellation.Token);
+        var task = new OpenAiCompatibleProvider(client, MultipartSettings).TranscribeAsync(Audio, new("auto"), cancellation.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)); cancellation.Cancel();
         await Assert.ThrowsAsync<OperationCanceledException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.AreEqual(1, handler.Calls);

@@ -18,11 +18,16 @@ public static class SettingsValidator
         if (settings.LocalModelPath is null || settings.BaseUrl is null || settings.Model is null || settings.ApiKey is null ||
             settings.LocalModelPath.Length > 4096 || settings.BaseUrl.Length > 4096 || settings.Model.Length > 512 || settings.ApiKey.Length > 16384)
             throw new ArgumentException("配置字段无效或过长。");
+        if (settings.OpenAiAudioTemplate is null || settings.OpenAiAudioTemplate.Length > OpenAiAudioContent.MaximumTemplateLength)
+            throw new ArgumentException("音频内容 JSON 无效或过长。");
         if (settings.ApiKey.Any(char.IsControl)) throw new ArgumentException("API Key 含无效字符。");
         if (settings.ProviderId is "openai-compatible" or "r2t2-server")
         {
-            _ = ServerAddressPolicy.Validate(settings.BaseUrl, settings.ProviderId);
+            if (string.IsNullOrWhiteSpace(settings.BaseUrl)) throw new ArgumentException("请输入识别服务地址。");
+            var address = ServerAddressPolicy.Validate(settings.BaseUrl, settings.ProviderId);
             if (string.IsNullOrWhiteSpace(settings.Model)) throw new ArgumentException("请输入模型名称。");
+            if (settings.ProviderId == "openai-compatible" && OpenAiEndpoint.IsChatCompletions(address))
+                _ = OpenAiAudioContent.Parse(settings.OpenAiAudioTemplate, out _);
         }
     }
 }

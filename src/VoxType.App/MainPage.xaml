@@ -118,11 +118,19 @@
                             <TextBlock Text="cpu 适合所有已支持的设备；vulkan 需要可用的 Vulkan 显卡和驱动。切换已加载的设备需重启 VoxType；显存不足时请选择 cpu。" TextWrapping="Wrap" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasModelPath), Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <TextBlock Text="也可手动指定已有的多语言 ggml-base.bin。留空使用以下默认模型文件：" TextWrapping="Wrap" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasModelPath), Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             <TextBlock Text="{x:Bind ViewModel.DefaultModelPath, Mode=OneWay}" TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasModelPath), Mode=OneWay}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="DefaultModelPath" />
-                            <TextBox Header="Base URL" Text="{x:Bind ViewModel.BaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasBaseUrl), Mode=OneWay}" AutomationProperties.AutomationId="BaseUrl" />
+                            <TextBox Header="{x:Bind ViewModel.AddressHeader, Mode=OneWay}" Text="{x:Bind ViewModel.BaseUrl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasBaseUrl), Mode=OneWay}" AutomationProperties.AutomationId="BaseUrl" />
                             <PasswordBox Header="API Key（可选）" Password="{x:Bind ViewModel.ApiKey, Mode=TwoWay}" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasApiKey), Mode=OneWay}" AutomationProperties.AutomationId="ApiKey" />
                             <TextBox Header="模型名称" Text="{x:Bind ViewModel.Model, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Visibility="{x:Bind local:MainPage.Visible(ViewModel.HasModel), Mode=OneWay}" AutomationProperties.AutomationId="OnlineModel" />
-                            <ComboBox Header="识别语言" ItemsSource="{x:Bind ViewModel.Languages, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.Language, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="LanguageSelector" />
-                            <TextBlock Text="auto 自动检测 · zh 中文 · en 英文" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel Spacing="8" Visibility="{x:Bind local:MainPage.Visible(ViewModel.ShowChatAudioTemplate), Mode=OneWay}">
+                                <TextBox Header="音频内容 JSON（可选）" Text="{x:Bind ViewModel.OpenAiAudioTemplate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         PlaceholderText="留空使用 input_audio.data" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="144"
+                                         AutomationProperties.AutomationId="OpenAiAudioTemplate" />
+                                <TextBlock Text="自定义时用 {{audio}} 标记录音数据。Chat 接口由服务端检测语言。" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Spacing="8" Visibility="{x:Bind local:MainPage.Visible(ViewModel.CanSelectLanguage), Mode=OneWay}">
+                                <ComboBox Header="识别语言" ItemsSource="{x:Bind ViewModel.Languages, Mode=OneWay}" SelectedItem="{x:Bind ViewModel.Language, Mode=TwoWay}" HorizontalAlignment="Stretch" AutomationProperties.AutomationId="LanguageSelector" />
+                                <TextBlock Text="auto 自动检测 · zh 中文 · en 英文" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
                         </StackPanel></Border>
                     </StackPanel>
                     <StackPanel Spacing="20" Visibility="{x:Bind local:MainPage.Visible(ViewModel.ShowHotkeys), Mode=OneWay}">

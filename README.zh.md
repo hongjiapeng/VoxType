@@ -73,7 +73,7 @@ VoxType 是 Windows 11 上的全局语音输入工具。先把光标放进编辑
 | **Whisper 本地** | 离线使用，让音频留在本机 | 下载／导入多语言 Whisper **base GGML**，约 148 MB；选择 CPU 或 Vulkan |
 | **R2T2 本机** | 离线推理、录音期间预览 | 准备约 1.63 GiB 的 GGUF 模型，在设置中启用 CPU / Vulkan 引擎 |
 | **R2T2 服务器** | 连接另一台设备或独立部署的服务 | 填写地址、模型与密钥；部署者使用独立服务器 ZIP |
-| **OpenAI Compatible** | 已有兼容语音转写接口 | 填写 Base URL、模型与可选 API Key；接口支持 `/v1/audio/transcriptions` |
+| **OpenAI Compatible** | 已有兼容语音转写接口 | 填写转写服务的 Base URL 或支持音频转写的完整 `/chat/completions` 地址，以及模型和可选 API Key |
 
 **Whisper：** 设置页支持官方 Hugging Face 或明确标注的 HF-Mirror 镜像，下载与导入会校验大小和 SHA-256。当前支持多语言 base GGML，不支持 `base.en` 或 GGUF。更改已加载的 Whisper 推理设备后，需从托盘退出并重启。
 
