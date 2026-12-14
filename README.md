@@ -71,7 +71,7 @@ The local engine runs llama-server on loopback. To connect other devices, deploy
 | **Local Whisper** | Offline transcription on your PC | Download/import multilingual Whisper **base GGML**, about 148 MB; choose CPU or Vulkan |
 | **R2T2 Local** | Offline inference with live previews | Prepare about 1.63 GiB of GGUF models in settings, then enable the CPU / Vulkan engine |
 | **R2T2 Server** | Another device or separately deployed server | Base URL, model alias and optional API key; deployers use the separate server ZIP |
-| **OpenAI Compatible** | An existing transcription service | Set a Base URL, model, and optional API key; the service must support `/v1/audio/transcriptions` |
+| **OpenAI Compatible** | An existing transcription service | Enter a Base URL for `/audio/transcriptions` or a full audio-capable `/chat/completions` URL, plus the model and optional API key |
 
 **Whisper:** Choose Hugging Face or the explicitly labeled HF-Mirror source. Downloads and imports are checked by size and SHA-256. The managed model is multilingual base GGML; `base.en` and GGUF are not supported by this provider. Restart VoxType after changing the device once Whisper has loaded.
 

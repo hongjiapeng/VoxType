@@ -59,7 +59,7 @@ public sealed class JsonSettingsStore(ISettingsFile file, ISecretProtector prote
             var settings = new AppSettings { Version = dto.Version, ProviderId = dto.ProviderId, Language = dto.Language, Theme = dto.Theme,
                 Hotkey = dto.Hotkey, LocalModelPath = dto.LocalModelPath, LocalInferenceBackend = dto.LocalInferenceBackend,
                 R2T2InferenceBackend = dto.R2T2InferenceBackend, R2T2DataDirectory = dto.R2T2DataDirectory, R2T2StreamOutput = dto.R2T2StreamOutput,
-                BaseUrl = dto.BaseUrl, Model = dto.Model, ApiKey = secret };
+                BaseUrl = dto.BaseUrl, Model = dto.Model, OpenAiAudioTemplate = dto.OpenAiAudioTemplate, ApiKey = secret };
             SettingsValidator.Validate(settings);
             if (dto.Version == 1)
             {
@@ -90,7 +90,7 @@ public sealed class JsonSettingsStore(ISettingsFile file, ISecretProtector prote
             var dto = new DiskSettings { Version = 2, ProviderId = settings.ProviderId, Language = settings.Language, Theme = settings.Theme,
                 Hotkey = settings.Hotkey, LocalModelPath = settings.LocalModelPath, LocalInferenceBackend = settings.LocalInferenceBackend,
                 R2T2InferenceBackend = settings.R2T2InferenceBackend, R2T2DataDirectory = settings.R2T2DataDirectory, R2T2StreamOutput = settings.R2T2StreamOutput,
-                BaseUrl = settings.BaseUrl, Model = settings.Model,
+                BaseUrl = settings.BaseUrl, Model = settings.Model, OpenAiAudioTemplate = settings.OpenAiAudioTemplate,
                 EncryptedApiKey = protector.Protect(settings.ApiKey) };
             byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(dto, Json);
             if (bytes.Length > 65536) throw new ArgumentException("配置内容过大，请缩短路径或密钥。");
@@ -112,6 +112,7 @@ public sealed class JsonSettingsStore(ISettingsFile file, ISecretProtector prote
         public bool R2T2StreamOutput { get; init; } = true;
         public required string BaseUrl { get; init; }
         public required string Model { get; init; }
+        public string OpenAiAudioTemplate { get; init; } = "";
         public required string EncryptedApiKey { get; init; }
     }
 }

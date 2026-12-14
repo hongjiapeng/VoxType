@@ -13,6 +13,41 @@ public sealed class JsonSettingsStoreTests
         Language = "zh", Theme = "dark", Hotkey = new(KeyModifiers.Control | KeyModifiers.Shift, 'Q'), LocalModelPath = "C:\\models\\ggml-base.bin", ApiKey = "VoxType-test-secret-只用于测试" };
 
     [TestMethod]
+    public async Task MissingFile_StartsInLocalModeWithEmptyOnlineFields()
+    {
+        var file = new MemoryFile();
+        var store = new JsonSettingsStore(file, new DpapiSecretProtector());
+        var defaults = await store.LoadAsync();
+        Assert.IsNull(defaults.Warning);
+        Assert.AreEqual("whisper-local", defaults.Settings.ProviderId);
+        Assert.AreEqual("", defaults.Settings.BaseUrl);
+        Assert.AreEqual("", defaults.Settings.Model);
+        Assert.AreEqual("", defaults.Settings.ApiKey);
+        Assert.AreEqual(0, file.Writes);
+        await store.SaveAsync(defaults.Settings);
+        Assert.AreEqual(defaults, await store.LoadAsync());
+    }
+
+    [TestMethod]
+    [DataRow("whisper-local")]
+    [DataRow("openai-compatible")]
+    public async Task ExistingFileWithoutAudioTemplate_PreservesBaseUrlAndCredentials(string provider)
+    {
+        var file = new MemoryFile();
+        var store = new JsonSettingsStore(file, new DpapiSecretProtector());
+        var expected = Configured with { ProviderId = provider };
+        await store.SaveAsync(expected);
+        var disk = JsonNode.Parse(file.Bytes!)!.AsObject();
+        disk.Remove("openAiAudioTemplate");
+        file.Bytes = Encoding.UTF8.GetBytes(disk.ToJsonString());
+
+        var loaded = await store.LoadAsync();
+        Assert.IsNull(loaded.Warning);
+        Assert.AreEqual(expected, loaded.Settings);
+        Assert.AreEqual(1, file.Writes);
+    }
+
+    [TestMethod]
     public async Task LegacyDefault_UpgradesOnce_KeepingProviderPathAndEncryptedKey()
     {
         var file = new MemoryFile(); var store = new JsonSettingsStore(file, new DpapiSecretProtector());
@@ -67,14 +102,17 @@ public sealed class JsonSettingsStoreTests
         Assert.AreEqual(1, file.Writes);
     }
     [TestMethod]
-    public async Task SaveAndRestart_PreservesBothProviders_WithEncryptedKeyOnly()
+    [DataRow("http://localhost:8000/v1", "")]
+    [DataRow("https://speech.example.test/v1/chat/completions", """{"type":"audio_url","audio_url":{"url":"{{audio}}"}}""")]
+    public async Task SaveAndRestart_PreservesEndpointAndTemplate_WithEncryptedKeyOnly(string endpoint, string template)
     {
         var file = new MemoryFile(); var protector = new DpapiSecretProtector();
-        await new JsonSettingsStore(file, protector).SaveAsync(Configured);
+        var configured = Configured with { BaseUrl = endpoint, OpenAiAudioTemplate = template };
+        await new JsonSettingsStore(file, protector).SaveAsync(configured);
         var json = Encoding.UTF8.GetString(file.Bytes!);
         Assert.DoesNotContain(Configured.ApiKey, json); Assert.DoesNotContain("\"apiKey\"", json);
         var loaded = await new JsonSettingsStore(file, protector).LoadAsync();
-        Assert.AreEqual(Configured, loaded.Settings); Assert.IsNull(loaded.Warning);
+        Assert.AreEqual(configured, loaded.Settings); Assert.IsNull(loaded.Warning);
     }
     [TestMethod]
     public async Task LocalInferenceBackend_RoundTripsAndOldSettingsDefaultToCpu()

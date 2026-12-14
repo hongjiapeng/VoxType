@@ -18,7 +18,10 @@ Whisper 本地可在“语音识别 → Whisper 本地推理设备”选择 `cpu
 
 本地使用同版 `Whisper.net`、CPU/Vulkan runtime 1.9.1，要求 AVX、AVX2、FMA、F16C 和 x64 Visual C++ 2022 Redistributable；Vulkan 还需兼容的显卡和驱动。首次识别后台加载模型；连续识别复用模型，5 分钟空闲或切换设置后安全卸载。ESC 会丢弃结果，正在执行的原生推理仍需结束后才能重新使用资源，不保证瞬间中止原生推理。
 
-**OpenAI Compatible** 在同一个设置表单填写 Base URL、模型名称、可选 API Key 和语言。例如 Base URL `http://localhost:8000/v1`，请求目标为 `/v1/audio/transcriptions`。远程服务器要求 HTTPS；HTTP 只支持回环地址。地址不接受账号、查询参数或片段。`auto` 自动检测语言，`zh` 指定中文。提交的是内存中的 WAV，服务器应返回 JSON `text` 字段。请求含 `response_format=json`，120 秒超时；不跟随重定向或自动重试请求。
+**OpenAI Compatible** 需要填写地址、模型名称和服务要求的 API Key。远程服务使用 HTTPS，回环地址可使用 HTTP。地址不能包含账号、查询参数或片段。请求在 120 秒后超时，且不会跟随重定向或自动重试。
+
+- **Audio Transcriptions** 支持 Base URL 和完整的 `/audio/transcriptions` 地址。例如 `http://localhost:8000/v1` 会请求 `/v1/audio/transcriptions`。VoxType 以表单提交内存中的 WAV 和 `response_format=json`，读取响应的 `text`。`auto` 由服务检测语言，其他选项会发送 `language`。
+- **Chat Completions** 需要填写以 `/chat/completions` 结尾的完整地址。服务需要支持 WAV Data URI 音频输入和非流式转写，VoxType 读取 `choices[0].message.content`，语言由服务端检测。百炼 `qwen3-asr-flash` 使用 `input_audio.data`，可以将“音频内容 JSON”留空。使用其他音频对象结构时，在 JSON 对象中用一个字符串值 `"{{audio}}"` 表示 WAV Data URI。 [百炼 Qwen-ASR 文档](https://www.alibabacloud.com/help/zh/model-studio/qwen-asr-api-reference)
 
 保存后的 Provider、语言、模型和快捷键用于下一次会话。当前录音保留开始时的配置。API Key 留空后保存会清除已保存的密钥。
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text;
 using VoxType.Streaming;
 using VoxType.Core.Audio;
@@ -22,7 +23,10 @@ public sealed class OpenAiCompatibleProvider(HttpClient client, AppSettings sett
         Uri uri;
         try { uri = ServerAddressPolicy.Validate(baseUrl, providerId); }
         catch (ArgumentException ex) { throw new TranscriptionException(ex.Message, "configuration"); }
-        return new Uri(uri.AbsoluteUri.TrimEnd('/') + "/audio/transcriptions", UriKind.Absolute);
+        string address = uri.AbsoluteUri.TrimEnd('/');
+        if (providerId == "openai-compatible" && (OpenAiEndpoint.IsChatCompletions(uri) || OpenAiEndpoint.IsAudioTranscriptions(uri)))
+            return new Uri(address, UriKind.Absolute);
+        return new Uri(address + OpenAiEndpoint.AudioTranscriptionsPath, UriKind.Absolute);
     }
 
     public async Task<TranscriptionResult> TranscribeAsync(AudioData audio, TranscriptionOptions options, CancellationToken cancellationToken)
@@ -33,16 +37,16 @@ public sealed class OpenAiCompatibleProvider(HttpClient client, AppSettings sett
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(120), clock ?? TimeProvider.System);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
         var token = linked.Token;
-        using var form = new MultipartFormDataContent();
-        var file = new ByteArrayContent(audio.WavBytes);
-        file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
-        form.Add(file, "file", "recording.wav");
-        form.Add(new StringContent(settings.Model.Trim()), "model");
-        form.Add(new StringContent("json"), "response_format");
+        bool chatCompletions = Id == "openai-compatible" && OpenAiEndpoint.IsChatCompletions(endpoint);
         bool streaming = Id == "r2t2-server" && settings.R2T2StreamOutput && options.PartialText is not null;
-        if (streaming) form.Add(new StringContent("true"), "stream");
-        if (!string.IsNullOrWhiteSpace(options.Language) && options.Language != "auto") form.Add(new StringContent(options.Language), "language");
-        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = form };
+        string? language = chatCompletions || options.Language == "auto" ? null : options.Language;
+        string model = settings.Model.Trim();
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = chatCompletions
+                ? CreateChatContent(audio, model, settings.OpenAiAudioTemplate)
+                : CreateTranscriptionContent(audio, model, language, streaming)
+        };
         if (!string.IsNullOrWhiteSpace(settings.ApiKey)) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey.Trim());
         try
         {
@@ -54,7 +58,7 @@ public sealed class OpenAiCompatibleProvider(HttpClient client, AppSettings sett
             if (response.Content.Headers.ContentLength > MaximumResponseBytes) throw Oversize();
             await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
             if (streaming && response.Content.Headers.ContentType?.MediaType == "text/event-stream")
-                return new(await ReadStreamingAsync(stream, options.PartialText!, token).ConfigureAwait(false), Id, options.Language == "auto" ? null : options.Language);
+                return new(await ReadStreamingAsync(stream, options.PartialText!, token).ConfigureAwait(false), Id, language);
             using var body = new MemoryStream();
             byte[] buffer = new byte[8192];
             while (true)
@@ -66,11 +70,9 @@ public sealed class OpenAiCompatibleProvider(HttpClient client, AppSettings sett
             }
             token.ThrowIfCancellationRequested();
             using var json = JsonDocument.Parse(body.GetBuffer().AsMemory(0, checked((int)body.Length)));
-            if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
-                throw new TranscriptionException("服务器未返回有效的 JSON text 字段，请检查兼容接口。", "format");
-            var value = text.GetString()!.Trim();
+            string value = (chatCompletions ? ReadChatTranscript(json.RootElement) : ReadTranscript(json.RootElement)).Trim();
             if (value.Length == 0) throw new TranscriptionException("未识别到语音，请重新录音。", "empty");
-            return new(value, Id, options.Language == "auto" ? null : options.Language);
+            return new(value, Id, language);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { throw new TranscriptionException("在线识别超过 120 秒，请检查服务器后重试。", "timeout"); }
@@ -80,6 +82,56 @@ public sealed class OpenAiCompatibleProvider(HttpClient client, AppSettings sett
         { throw new TranscriptionException("服务器返回的流式结果格式无效，请检查服务版本。", "format"); }
         catch (HttpRequestException) { throw new TranscriptionException("无法连接识别服务器，请检查网络、地址和 TLS 证书。", "network"); }
         catch (IOException) { throw new TranscriptionException("读取服务器响应失败，请检查网络后重试。", "network"); }
+    }
+
+    private static MultipartFormDataContent CreateTranscriptionContent(AudioData audio, string model, string? language, bool streaming)
+    {
+        var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(audio.WavBytes);
+        file.Headers.ContentType = new MediaTypeHeaderValue("audio/wav");
+        form.Add(file, "file", "recording.wav");
+        form.Add(new StringContent(model), "model");
+        form.Add(new StringContent("json"), "response_format");
+        if (streaming) form.Add(new StringContent("true"), "stream");
+        if (!string.IsNullOrWhiteSpace(language)) form.Add(new StringContent(language), "language");
+        return form;
+    }
+
+    private static ByteArrayContent CreateChatContent(AudioData audio, string model, string template)
+    {
+        JsonObject audioContent;
+        JsonValue audioValue;
+        try { audioContent = OpenAiAudioContent.Parse(template, out audioValue); }
+        catch (ArgumentException ex) { throw new TranscriptionException(ex.Message, "configuration"); }
+
+        audioValue.ReplaceWith("data:audio/wav;base64," + Convert.ToBase64String(audio.WavBytes));
+        var messages = new[] { new { role = "user", content = new[] { audioContent } } };
+        var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new { model, messages, stream = false }));
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        return content;
+    }
+
+    private static string ReadTranscript(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("text", out var text) || text.ValueKind != JsonValueKind.String)
+            throw new TranscriptionException("服务器未返回有效的 JSON text 字段，请检查兼容接口。", "format");
+        return text.GetString()!;
+    }
+
+    private static string ReadChatTranscript(JsonElement root)
+    {
+        const string invalidResponse = "服务器未返回有效的 Chat Completions 转写结果，请检查兼容接口。";
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("choices", out var choices) ||
+            choices.ValueKind != JsonValueKind.Array || choices.GetArrayLength() == 0)
+            throw new TranscriptionException(invalidResponse, "format");
+
+        var choice = choices[0];
+        if (choice.ValueKind != JsonValueKind.Object || !choice.TryGetProperty("message", out var message) ||
+            message.ValueKind != JsonValueKind.Object || !message.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.String)
+            throw new TranscriptionException(invalidResponse, "format");
+        if (choice.TryGetProperty("finish_reason", out var reason) && reason.ValueKind == JsonValueKind.String && reason.ValueEquals("length"))
+            throw new TranscriptionException("识别输出达到限制，请缩短录音后重试。", "truncated");
+        return content.GetString()!;
     }
 
     private async Task<string> ReadStreamingAsync(Stream stream, Action<string> onPartial, CancellationToken token)
